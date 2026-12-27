@@ -904,6 +904,13 @@ class BlinkoPlugin extends Plugin {
       try { dialog.destroy(); } catch (e) {}
     }
     if (this._panelOpen) this.closePanel();
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.remove("bk-panel-open");
+      const panel = document.querySelector(".bk-panel");
+      if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+    }
+    this._panelOpen = false;
+    this._panelRoot = null;
   }
 
   refreshAll() {
@@ -954,13 +961,18 @@ class BlinkoPlugin extends Plugin {
     }
     this._panelRoot = root;
     this._panelOpen = true;
-    panel.classList.add("fn__flex");
+    panel.classList.add("is-open");
+    /* 手机端思源没有自定义页签，界面挂在全屏面板里。
+       面板打开时给 body 打标记，配合 CSS 把思源对话框和提示条抬到面板之上；
+       不这么做弹窗会被面板盖住，表现为「点了没反应」。 */
+    if (document.body) document.body.classList.add("bk-panel-open");
     this.render(root);
   }
 
   closePanel() {
     const panel = document.querySelector(".bk-panel");
-    if (panel) panel.classList.remove("fn__flex");
+    if (panel) panel.classList.remove("is-open");
+    if (document.body) document.body.classList.remove("bk-panel-open");
     this._panelOpen = false;
   }
 
@@ -1060,16 +1072,24 @@ class BlinkoPlugin extends Plugin {
     if (!st.folderPluginReady || st.mode !== "folders") {
       bar.style.display = "none";
       bar.innerHTML = "";
+      bar._bkSig = "";
       return;
     }
     bar.style.display = "";
     /* 文件夹做成一行「下拉选择 + 新建文件夹」：层级用缩进表达，不会再出现
-       子文件夹单独占一行、新建按钮被挤到下一段的错位排布。 */
+       子文件夹单独占一行、新建按钮被挤到下一段的错位排布。
+       外层用 div 而不用 label：手机上点 label 会二次转发点击，原生下拉框可能刚弹出就被关掉。
+       内容签名没变就不重建 DOM：后台逐页加载仍在刷新列表，重建下拉会把用户正打开的选择框直接销毁。 */
+    const folderSig = function (folder) {
+      return [folder, st.configReady ? "1" : "0", st.folders.join("\u0001")].join("\u0002");
+    };
+    if (bar._bkSig === folderSig(st.folder) && bar.querySelector(".bk-folder-select")) return;
+    bar._bkSig = folderSig(st.folder);
     bar.innerHTML =
-      '<label class="bk-folder-pick"><span>' + esc(this.t("folderPick")) + '</span>' +
-        '<select class="b3-select bk-folder-select"' + (st.configReady ? "" : " disabled") + '>' +
+      '<div class="bk-folder-pick"><span>' + esc(this.t("folderPick")) + '</span>' +
+        '<select class="b3-select bk-folder-select" aria-label="' + esc(this.t("folderPick")) + '"' + (st.configReady ? "" : " disabled") + '>' +
           this.folderSelectOptionsHtml(st.folder) +
-        '</select></label>' +
+        '</select></div>' +
       '<button type="button" class="b3-button b3-button--outline bk-btn-newfolder"' + (st.configReady ? "" : " disabled") + '>' + esc(this.t("newFolder")) + '</button>';
 
     const sel = bar.querySelector(".bk-folder-select");
@@ -1078,6 +1098,7 @@ class BlinkoPlugin extends Plugin {
         const next = sel.value || "";
         if (st.folder === next) return;
         st.folder = next;
+        bar._bkSig = folderSig(next);
         plugin.refreshFolderNotes();
         plugin.renderBody(root);
       });
@@ -1446,9 +1467,9 @@ class BlinkoPlugin extends Plugin {
     const targetType = isEdit ? null : (NOTE_TYPES[st.mode] != null ? NOTE_TYPES[st.mode] : NOTE_TYPES.note);
     const initialFolder = isEdit ? folderOf(note) : (st.mode === "folders" && st.folder && st.folder !== UNFILED ? st.folder : "");
     const folderHtml = st.folderPluginReady
-      ? '<label class="bk-field"><span>' + esc(this.t("noteFolder")) + '</span>' +
+      ? '<div class="bk-field"><span>' + esc(this.t("noteFolder")) + '</span>' +
           '<select class="b3-select fn__block bk-editor-folder">' + this.folderOptionsHtml(initialFolder) + '</select>' +
-        '</label>'
+        '</div>'
       : "";
     const dialog = this.openDialog(
       isEdit ? this.t("editTitle") : this.t("newTitle"),
@@ -1568,10 +1589,10 @@ class BlinkoPlugin extends Plugin {
     const dialog = this.openDialog(
       this.t("moveTitle"),
       '<div class="b3-dialog__content bk-move-wrap">' +
-        '<label class="bk-field"><span>' + esc(this.t("moveTarget")) + '</span>' +
+        '<div class="bk-field"><span>' + esc(this.t("moveTarget")) + '</span>' +
           '<select class="b3-select fn__block bk-move-target">' + this.folderOptionsHtml(folderOf(note)) + '</select>' +
           '<div class="bk-field-tip">' + esc(this.t("moveTip")) + '</div>' +
-        '</label>' +
+        '</div>' +
         '<div class="bk-confirm bk-move-hint"></div>' +
       '</div>' +
       '<div class="b3-dialog__action">' +

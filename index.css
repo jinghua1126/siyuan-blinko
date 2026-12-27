@@ -488,17 +488,48 @@
   margin: 6px 0;
 }
 
+/* ===== 手机端全屏面板（思源手机端没有自定义页签，界面挂在面板里） ===== */
 .bk-panel {
   position: fixed;
   inset: 0;
-  z-index: 300;
-  display: none;
+  /* 要压住思源自己的手机顶栏，但低于对话框和提示条（见下方 body.bk-panel-open 规则） */
+  z-index: 1500;
+  /* 用 visibility/opacity 切换开合，不用 display:none/flex：
+     display 切换每次开合都要重排整棵树，手机上会有明显卡顿 */
+  display: flex;
   flex-direction: column;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top);
   background: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
 }
 
-.bk-panel.fn__flex {
-  display: flex;
+.bk-panel.is-open {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 手机浏览器地址栏会改变可视高度：有 dvh 时按真实可视高度铺满 */
+@supports (height: 100dvh) {
+  .bk-panel {
+    height: 100dvh;
+    bottom: auto;
+  }
+}
+
+/* 面板打开时：思源对话框和提示条必须压在面板上面，否则预览/编辑/设置弹窗被面板盖住，
+   表现为点按钮没反应。必须 !important——思源 Dialog 在 .b3-dialog 上写了内联 z-index */
+body.bk-panel-open .b3-dialog {
+  z-index: 3000 !important;
+}
+
+body.bk-panel-open #tempMessage,
+body.bk-panel-open .b3-snackbar {
+  z-index: 3100 !important;
 }
 
 .bk-panel-head {
@@ -517,6 +548,26 @@
 .bk-panel-body {
   flex: 1;
   min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.bk-panel-body > .bk-root {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 面板里所有可点元素按「轻点一下立刻响应」处理，去掉手机上双击缩放的等待 */
+.bk-panel button,
+.bk-panel .bk-item,
+.bk-panel .bk-search,
+.bk-panel .bk-item-text,
+.bk-panel select {
+  touch-action: manipulation;
+}
+
+.bk-mobile {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .bk-mobile .bk-item {
@@ -543,5 +594,13 @@
   }
   .bk-item-acts {
     justify-content: flex-end;
+  }
+  /* 输入控件字号不低于 16px，避免 iOS WebView 聚焦时自动放大页面 */
+  .bk-panel .bk-search,
+  .bk-panel .bk-editor,
+  .bk-panel .bk-settings .b3-text-field,
+  .b3-dialog .bk-editor,
+  .b3-dialog .bk-settings .b3-text-field {
+    font-size: 16px;
   }
 }
