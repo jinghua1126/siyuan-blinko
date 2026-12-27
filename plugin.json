@@ -1,0 +1,41 @@
+{
+  "name": "siyuan-blinko",
+  "author": "jinghua1126",
+  "url": "https://github.com/jinghua1126/siyuan-blinko",
+  "version": "0.2.4",
+  "minAppVersion": "2.10.0",
+  "backends": [
+    "windows",
+    "linux",
+    "darwin",
+    "ios",
+    "android",
+    "docker"
+  ],
+  "frontends": [
+    "desktop",
+    "mobile",
+    "browser-desktop",
+    "browser-mobile",
+    "desktop-window"
+  ],
+  "displayName": {
+    "default": "Blinko Notes",
+    "zh-CN": "Blinko 笔记"
+  },
+  "description": {
+    "default": "Browse, create and edit Blinko flash notes, notes, todos and folders inside SiYuan, with image previews and safe recycling.",
+    "zh-CN": "在思源里按闪念/笔记/待办/文件夹浏览和管理 Blinko 笔记，支持图片预览与回收站恢复。"
+  },
+  "readme": {
+    "default": "README.md",
+    "zh-CN": "README.md"
+  },
+  "icon": "icon.png",
+  "keywords": [
+    "Blinko",
+    "闪念",
+    "笔记管理",
+    "blinko notes"
+  ]
+}
