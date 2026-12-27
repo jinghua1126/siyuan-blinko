@@ -314,6 +314,53 @@ function sortFolders(list) {
   });
 }
 
+/* 是否手机客户端（思源 App / 手机浏览器）：手机上没有可靠的页签，面板与原生下拉行为也不同。
+   优先看思源自己的运行环境字段，退回 UA 判断。 */
+function isMobileEnv() {
+  try {
+    const container = (typeof window !== "undefined" && window.siyuan && window.siyuan.config &&
+      window.siyuan.config.system && window.siyuan.config.system.container) || "";
+    if (container === "ios" || container === "android") return true;
+  } catch (e) {}
+  try {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  } catch (e) {}
+  return false;
+}
+
+/* 文件夹栏选项：全部 / 未归档 / 各层级文件夹（子级用全角空格缩进加 └ 前缀）。 */
+function folderBarItems(t, folders, selected) {
+  const cur = selected === UNFILED ? UNFILED : normalizeFolder(selected);
+  const items = [
+    { value: "", label: t("folderAll") },
+    { value: UNFILED, label: t("folderUnfiledChip") }
+  ];
+  sortFolders(folders).forEach(function (f) {
+    const parts = String(f).split("/");
+    const depth = parts.length - 1;
+    const label = depth > 0 ? "\u3000".repeat(depth) + "└ " + parts[parts.length - 1] : parts[0];
+    items.push({ value: f, label: label });
+  });
+  return items;
+}
+
+/* 弹窗里的归属文件夹选项：不归档 + 文件夹完整路径。 */
+function folderDialogItems(t, folders, selected) {
+  const cur = normalizeFolder(selected);
+  const items = [{ value: "", label: t("folderUnfiled") }];
+  (folders || []).forEach(function (f) {
+    items.push({ value: f, label: f });
+  });
+  return items;
+}
+
+function folderItemLabel(items, value) {
+  const hit = (items || []).filter(function (it) { return it.value === value; })[0];
+  if (!hit) return items && items.length ? items[0].label : "";
+  return String(hit.label).replace(/^\u3000+└\s*/, "");
+}
+
 /* ===== 图片灯箱（点击放大 / 缩放 / 拖动） ===== */
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 8;
@@ -352,9 +399,11 @@ function openLightbox(src, alt, labels) {
     '<div class="bk-lb-stage"><img class="bk-lb-img" alt="' + esc(alt || "") + '" /><div class="bk-lb-fail"></div></div>' +
     '<div class="bk-lb-bar">' +
       '<span class="bk-lb-tip">' + esc(labels.tip || "") + '</span>' +
-      '<span class="bk-lb-pct">100%</span>' +
-      '<button type="button" class="b3-button b3-button--outline bk-lb-zoomout" title="' + esc(labels.zoomOut) + '" aria-label="' + esc(labels.zoomOut) + '">−</button>' +
-      '<button type="button" class="b3-button b3-button--outline bk-lb-zoomin" title="' + esc(labels.zoomIn) + '" aria-label="' + esc(labels.zoomIn) + '">＋</button>' +
+      '<span class="bk-lb-zoom">' +
+        '<button type="button" class="b3-button b3-button--outline bk-lb-zoomout" title="' + esc(labels.zoomOut) + '" aria-label="' + esc(labels.zoomOut) + '">−</button>' +
+        '<span class="bk-lb-pct">100%</span>' +
+        '<button type="button" class="b3-button b3-button--outline bk-lb-zoomin" title="' + esc(labels.zoomIn) + '" aria-label="' + esc(labels.zoomIn) + '">＋</button>' +
+      '</span>' +
       '<button type="button" class="b3-button b3-button--outline bk-lb-fit">' + esc(labels.fit) + '</button>' +
       '<button type="button" class="b3-button b3-button--outline bk-lb-origin">' + esc(labels.origin) + '</button>' +
       '<button type="button" class="b3-button b3-button--outline bk-lb-close">' + esc(labels.close) + '</button>' +
@@ -898,6 +947,7 @@ class BlinkoPlugin extends Plugin {
       try { this._lightbox.close(); } catch (e) {}
       this._lightbox = null;
     }
+    this.closePicker();
     const list = this._dialogs || [];
     while (list.length) {
       const dialog = list.pop();
@@ -1081,27 +1131,55 @@ class BlinkoPlugin extends Plugin {
        外层用 div 而不用 label：手机上点 label 会二次转发点击，原生下拉框可能刚弹出就被关掉。
        内容签名没变就不重建 DOM：后台逐页加载仍在刷新列表，重建下拉会把用户正打开的选择框直接销毁。 */
     const folderSig = function (folder) {
-      return [folder, st.configReady ? "1" : "0", st.folders.join("\u0001")].join("\u0002");
+      return [folder, st.configReady ? "1" : "0", st.folders.join("\u0001"), isMobileEnv() ? "m" : "d"].join("\u0002");
     };
-    if (bar._bkSig === folderSig(st.folder) && bar.querySelector(".bk-folder-select")) return;
+    if (bar._bkSig === folderSig(st.folder) && bar.querySelector(".bk-folder-select, .bk-folder-trigger")) return;
     bar._bkSig = folderSig(st.folder);
-    bar.innerHTML =
-      '<div class="bk-folder-pick"><span>' + esc(this.t("folderPick")) + '</span>' +
-        '<select class="b3-select bk-folder-select" aria-label="' + esc(this.t("folderPick")) + '"' + (st.configReady ? "" : " disabled") + '>' +
-          this.folderSelectOptionsHtml(st.folder) +
-        '</select></div>' +
-      '<button type="button" class="b3-button b3-button--outline bk-btn-newfolder"' + (st.configReady ? "" : " disabled") + '>' + esc(this.t("newFolder")) + '</button>';
+    /* 手机端原生 <select> 在部分手机浏览器/WebView 里点不开或选不动，
+       改用「按钮 + 底部弹出列表」自己画选项，点击一定响应；桌面端仍用原生下拉。 */
+    if (isMobileEnv()) {
+      const items = folderBarItems(this.t, st.folders, st.folder);
+      const cur = st.folder === UNFILED ? UNFILED : normalizeFolder(st.folder);
+      bar.innerHTML =
+        '<div class="bk-folder-pick"><span>' + esc(this.t("folderPick")) + '</span>' +
+          '<button type="button" class="b3-button b3-button--outline bk-folder-trigger" aria-haspopup="listbox"' + (st.configReady ? "" : " disabled") + '>' +
+            '<span class="bk-folder-trigger-text">' + esc(folderItemLabel(items, cur)) + '</span>' +
+            '<span class="bk-folder-caret" aria-hidden="true">▾</span>' +
+          '</button></div>' +
+        '<button type="button" class="b3-button b3-button--outline bk-btn-newfolder"' + (st.configReady ? "" : " disabled") + '>' + esc(this.t("newFolder")) + '</button>';
+      const trigger = bar.querySelector(".bk-folder-trigger");
+      if (trigger) {
+        trigger.addEventListener("click", function () {
+          if (!st.configReady) return;
+          plugin.openPicker(plugin.t("folderPick"), folderBarItems(plugin.t, st.folders, st.folder), cur, function (next) {
+            if (next === st.folder) return;
+            st.folder = next;
+            bar._bkSig = "";
+            plugin.refreshFolderNotes();
+            plugin.renderFolderBar(root);
+            plugin.renderBody(root);
+          });
+        });
+      }
+    } else {
+      bar.innerHTML =
+        '<div class="bk-folder-pick"><span>' + esc(this.t("folderPick")) + '</span>' +
+          '<select class="b3-select bk-folder-select" aria-label="' + esc(this.t("folderPick")) + '"' + (st.configReady ? "" : " disabled") + '>' +
+            this.folderSelectOptionsHtml(st.folder) +
+          '</select></div>' +
+        '<button type="button" class="b3-button b3-button--outline bk-btn-newfolder"' + (st.configReady ? "" : " disabled") + '>' + esc(this.t("newFolder")) + '</button>';
 
-    const sel = bar.querySelector(".bk-folder-select");
-    if (sel) {
-      sel.addEventListener("change", function () {
-        const next = sel.value || "";
-        if (st.folder === next) return;
-        st.folder = next;
-        bar._bkSig = folderSig(next);
-        plugin.refreshFolderNotes();
-        plugin.renderBody(root);
-      });
+      const sel = bar.querySelector(".bk-folder-select");
+      if (sel) {
+        sel.addEventListener("change", function () {
+          const next = sel.value || "";
+          if (st.folder === next) return;
+          st.folder = next;
+          bar._bkSig = folderSig(next);
+          plugin.refreshFolderNotes();
+          plugin.renderBody(root);
+        });
+      }
     }
     const addBtn = bar.querySelector(".bk-btn-newfolder");
     if (addBtn && st.configReady) {
@@ -1111,15 +1189,69 @@ class BlinkoPlugin extends Plugin {
 
   folderSelectOptionsHtml(selected) {
     const cur = selected === UNFILED ? UNFILED : normalizeFolder(selected);
-    let html = '<option value=""' + (!cur ? " selected" : "") + '>' + esc(this.t("folderAll")) + '</option>';
-    html += '<option value="' + UNFILED + '"' + (cur === UNFILED ? " selected" : "") + '>' + esc(this.t("folderUnfiledChip")) + '</option>';
-    sortFolders(this.state.folders).forEach(function (f) {
-      const parts = String(f).split("/");
-      const depth = parts.length - 1;
-      const label = depth > 0 ? "\u3000".repeat(depth) + "└ " + parts[parts.length - 1] : parts[0];
-      html += '<option value="' + esc(f) + '"' + (cur === f ? " selected" : "") + '>' + esc(label) + '</option>';
+    return folderBarItems(this.t, this.state.folders, cur).map(function (it) {
+      return '<option value="' + esc(it.value) + '"' + (it.value === cur ? " selected" : "") + '>' + esc(it.label) + '</option>';
+    }).join("");
+  }
+
+  /* 自绘选择弹层：底部弹出列表，点选项立刻生效；手机端不依赖原生 <select>。
+     挂在 body 上，层级高于全屏面板和思源对话框；点遮罩、取消或按 Esc 关闭。 */
+  openPicker(title, items, current, onPick) {
+    const plugin = this;
+    this.closePicker();
+    if (typeof document === "undefined" || !document.body) return null;
+    const doc = document;
+    const wrap = doc.createElement("div");
+    wrap.className = "bk-picker";
+    wrap.innerHTML =
+      '<div class="bk-picker-sheet" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+        '<div class="bk-picker-head">' +
+          '<span class="bk-picker-title">' + esc(title) + '</span>' +
+          '<button type="button" class="b3-button b3-button--outline bk-picker-close">' + esc(this.t("cancel")) + '</button>' +
+        '</div>' +
+        '<div class="bk-picker-list" role="listbox">' +
+          (items || []).map(function (it) {
+            const active = it.value === current;
+            return '<button type="button" class="bk-picker-item' + (active ? " bk-picker-active" : "") + '" role="option" aria-selected="' + (active ? "true" : "false") + '" data-value="' + esc(it.value) + '">' +
+              '<span class="bk-picker-check" aria-hidden="true">' + (active ? "✓" : "") + '</span>' +
+              '<span class="bk-picker-label">' + esc(it.label) + '</span>' +
+            '</button>';
+          }).join("") +
+        '</div>' +
+      '</div>';
+    const onKey = function (e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    };
+    const close = function () {
+      doc.removeEventListener("keydown", onKey, true);
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      if (plugin._picker === wrap) plugin._picker = null;
+    };
+    wrap.addEventListener("click", function (e) {
+      if (e.target === wrap) { close(); return; }
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest(".bk-picker-close")) { close(); return; }
+      const item = t.closest(".bk-picker-item");
+      if (item) {
+        const val = item.getAttribute("data-value") || "";
+        close();
+        if (typeof onPick === "function") onPick(val);
+      }
     });
-    return html;
+    doc.addEventListener("keydown", onKey, true);
+    doc.body.appendChild(wrap);
+    this._picker = wrap;
+    return wrap;
+  }
+
+  closePicker() {
+    if (this._picker && this._picker.parentNode) this._picker.parentNode.removeChild(this._picker);
+    this._picker = null;
   }
 
   refreshBodies() {
@@ -1453,11 +1585,9 @@ class BlinkoPlugin extends Plugin {
   folderOptionsHtml(selected) {
     if (!this.state.folderPluginReady) return "";
     const cur = normalizeFolder(selected);
-    let html = '<option value=""' + (cur ? "" : " selected") + '>' + esc(this.t("folderUnfiled")) + '</option>';
-    this.state.folders.forEach(function (f) {
-      html += '<option value="' + esc(f) + '"' + (cur === f ? " selected" : "") + '>' + esc(f) + '</option>';
-    });
-    return html;
+    return folderDialogItems(this.t, this.state.folders, cur).map(function (it) {
+      return '<option value="' + esc(it.value) + '"' + (it.value === cur ? " selected" : "") + '>' + esc(it.label) + '</option>';
+    }).join("");
   }
 
   openEditor(root, note) {
@@ -1465,10 +1595,18 @@ class BlinkoPlugin extends Plugin {
     const isEdit = !!note;
     const st = this.state;
     const targetType = isEdit ? null : (NOTE_TYPES[st.mode] != null ? NOTE_TYPES[st.mode] : NOTE_TYPES.note);
-    const initialFolder = isEdit ? folderOf(note) : (st.mode === "folders" && st.folder && st.folder !== UNFILED ? st.folder : "");
+    const initialFolder = normalizeFolder(isEdit ? folderOf(note) : (st.mode === "folders" && st.folder && st.folder !== UNFILED ? st.folder : ""));
+    let folderValue = initialFolder;
+    const folderItems = folderDialogItems(this.t, st.folders, initialFolder);
+    const editorMobile = isMobileEnv();
     const folderHtml = st.folderPluginReady
       ? '<div class="bk-field"><span>' + esc(this.t("noteFolder")) + '</span>' +
-          '<select class="b3-select fn__block bk-editor-folder">' + this.folderOptionsHtml(initialFolder) + '</select>' +
+          (editorMobile
+            ? '<button type="button" class="b3-button b3-button--outline bk-select-trigger bk-editor-folder-btn" aria-haspopup="listbox">' +
+                '<span class="bk-select-trigger-text">' + esc(folderItemLabel(folderItems, initialFolder)) + '</span>' +
+                '<span class="bk-folder-caret" aria-hidden="true">▾</span>' +
+              '</button>'
+            : '<select class="b3-select fn__block bk-editor-folder">' + this.folderOptionsHtml(initialFolder) + '</select>') +
         '</div>'
       : "";
     const dialog = this.openDialog(
@@ -1487,15 +1625,26 @@ class BlinkoPlugin extends Plugin {
     );
     const area = dialog.element.querySelector(".bk-editor");
     const folderSel = dialog.element.querySelector(".bk-editor-folder");
+    const folderBtn = dialog.element.querySelector(".bk-editor-folder-btn");
     const okBtn = dialog.element.querySelector(".bk-ok");
     const cancelBtn = dialog.element.querySelector(".b3-button--cancel");
     cancelBtn.addEventListener("click", function () { dialog.destroy(); });
+    if (folderBtn) {
+      folderBtn.addEventListener("click", function () {
+        const curItems = folderDialogItems(plugin.t, plugin.state.folders, folderValue);
+        plugin.openPicker(plugin.t("noteFolder"), curItems, folderValue, function (next) {
+          folderValue = normalizeFolder(next);
+          const txt = folderBtn.querySelector(".bk-select-trigger-text");
+          if (txt) txt.textContent = folderItemLabel(folderDialogItems(plugin.t, plugin.state.folders, folderValue), folderValue);
+        });
+      });
+    }
     if (isEdit) area.value = typeof note.content === "string" ? note.content : "";
 
     okBtn.addEventListener("click", async function () {
       if (okBtn.disabled) return;
       const content = area.value.trim();
-      const folder = folderSel ? folderSel.value : "";
+      const folder = folderSel ? folderSel.value : folderValue;
       const opts = {};
       if (!isEdit) opts.type = targetType;
       if (!isEdit && folder) opts.metadata = { folder: folder };
@@ -1586,11 +1735,20 @@ class BlinkoPlugin extends Plugin {
 
   openMoveConfirm(root, note) {
     const plugin = this;
+    const startFolder = normalizeFolder(folderOf(note));
+    let moveValue = startFolder;
+    const moveItems = folderDialogItems(this.t, this.state.folders, startFolder);
+    const moveMobile = isMobileEnv();
     const dialog = this.openDialog(
       this.t("moveTitle"),
       '<div class="b3-dialog__content bk-move-wrap">' +
         '<div class="bk-field"><span>' + esc(this.t("moveTarget")) + '</span>' +
-          '<select class="b3-select fn__block bk-move-target">' + this.folderOptionsHtml(folderOf(note)) + '</select>' +
+          (moveMobile
+            ? '<button type="button" class="b3-button b3-button--outline bk-select-trigger bk-move-target-btn" aria-haspopup="listbox">' +
+                '<span class="bk-select-trigger-text">' + esc(folderItemLabel(moveItems, startFolder)) + '</span>' +
+                '<span class="bk-folder-caret" aria-hidden="true">▾</span>' +
+              '</button>'
+            : '<select class="b3-select fn__block bk-move-target">' + this.folderOptionsHtml(startFolder) + '</select>') +
           '<div class="bk-field-tip">' + esc(this.t("moveTip")) + '</div>' +
         '</div>' +
         '<div class="bk-confirm bk-move-hint"></div>' +
@@ -1603,20 +1761,34 @@ class BlinkoPlugin extends Plugin {
       "480px"
     );
     const sel = dialog.element.querySelector(".bk-move-target");
+    const moveBtn = dialog.element.querySelector(".bk-move-target-btn");
     const hint = dialog.element.querySelector(".bk-move-hint");
     const okBtn = dialog.element.querySelector(".bk-ok");
     const cancelBtn = dialog.element.querySelector(".b3-button--cancel");
     const text = summarize(note.content, 100);
-    hint.textContent = sel.value ? plugin.t("moveConfirm", { path: sel.value, text: text }) : plugin.t("moveOutConfirm", { text: text });
-    sel.addEventListener("change", function () {
-      hint.textContent = sel.value ? plugin.t("moveConfirm", { path: sel.value, text: text }) : plugin.t("moveOutConfirm", { text: text });
-    });
+    const moveHint = function (val) {
+      hint.textContent = val ? plugin.t("moveConfirm", { path: val, text: text }) : plugin.t("moveOutConfirm", { text: text });
+    };
+    moveHint(sel ? sel.value : moveValue);
+    if (sel) {
+      sel.addEventListener("change", function () { moveHint(sel.value); });
+    }
+    if (moveBtn) {
+      moveBtn.addEventListener("click", function () {
+        plugin.openPicker(plugin.t("moveTarget"), folderDialogItems(plugin.t, plugin.state.folders, moveValue), moveValue, function (next) {
+          moveValue = normalizeFolder(next);
+          const txt = moveBtn.querySelector(".bk-select-trigger-text");
+          if (txt) txt.textContent = folderItemLabel(folderDialogItems(plugin.t, plugin.state.folders, moveValue), moveValue);
+          moveHint(moveValue);
+        });
+      });
+    }
     cancelBtn.addEventListener("click", function () { dialog.destroy(); });
     okBtn.addEventListener("click", async function () {
       if (okBtn.disabled) return;
       okBtn.disabled = true;
       cancelBtn.disabled = true;
-      const target = normalizeFolder(sel.value);
+      const target = normalizeFolder(sel ? sel.value : moveValue);
       const meta = Object.assign({}, (note.metadata && typeof note.metadata === "object") ? note.metadata : {});
       meta.folder = target || null;
       try {
@@ -1880,6 +2052,10 @@ if (typeof module !== "undefined" && module.exports) {
     fitScaleFor: fitScaleFor,
     zoomLightboxAt: zoomLightboxAt,
     openLightbox: openLightbox,
+    isMobileEnv: isMobileEnv,
+    folderBarItems: folderBarItems,
+    folderDialogItems: folderDialogItems,
+    folderItemLabel: folderItemLabel,
     FALLBACK: FALLBACK
   };
 }
